@@ -1,0 +1,938 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CrimePing - True Crime Location Alerts & Dossiers</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        darkBg: '#090a0f',
+                        cardBg: '#12141d',
+                        borderCol: '#1f2433',
+                        crimsonRed: '#e11d48',
+                        crimsonDark: '#9f1239',
+                    }
+                }
+            }
+        }
+    </script>
+    <!-- Leaflet CSS & JS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+    <!-- FontAwesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Special+Elite&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Inter', sans-serif; background-color: #090a0f; color: #f3f4f6; }
+        .font-mono-crime { font-family: 'Special Elite', monospace; }
+        /* Custom scrollbar */
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: #090a0f; }
+        ::-webkit-scrollbar-thumb { background: #1f2433; border-radius: 3px; }
+        ::-webkit-scrollbar-thumb:hover { background: #e11d48; }
+        /* Leaflet dark theme tweaks */
+        .leaflet-container { background: #090a0f !important; }
+        .leaflet-popup-content-wrapper, .leaflet-popup-tip {
+            background-color: #12141d !important;
+            color: #f3f4f6 !important;
+            border: 1px solid #1f2433;
+        }
+        .radar-sweep {
+            animation: radarRotate 4s linear infinite;
+        }
+        @keyframes radarRotate {
+            from { transform: rotate(0deg); }
+            to { transform: rotate(360deg); }
+        }
+        .pulse-ring {
+            animation: pulseRing 2s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+        }
+        @keyframes pulseRing {
+            0% { transform: scale(0.95); opacity: 0.8; }
+            50% { transform: scale(1.3); opacity: 0.2; }
+            100% { transform: scale(0.95); opacity: 0.8; }
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col selection:bg-crimsonRed selection:text-white">
+
+    <!-- Top Navigation Bar -->
+    <header class="border-b border-borderCol bg-darkBg/90 backdrop-blur sticky top-0 z-50">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+            <div class="flex items-center space-x-3">
+                <div class="w-10 h-10 rounded-lg bg-crimsonRed/20 border border-crimsonRed/40 flex items-center justify-center text-crimsonRed text-xl">
+                    <i class="fa-solid fa-skull"></i>
+                </div>
+                <div>
+                    <h1 class="font-mono-crime text-xl tracking-wider text-white font-bold flex items-center gap-2">
+                        CRIMEPING <span class="text-xs bg-crimsonRed/30 text-crimsonRed px-2 py-0.5 rounded font-sans uppercase">v2.4 Live</span>
+                    </h1>
+                    <p class="text-xs text-gray-400">Location-Based True Crime Discovery & Dossiers</p>
+                </div>
+            </div>
+
+            <div class="flex items-center space-x-4">
+                <button id="toggle-bookmarks" class="relative px-3 py-1.5 rounded-lg border border-borderCol bg-cardBg hover:border-crimsonRed text-sm flex items-center gap-2 transition">
+                    <i class="fa-solid fa-bookmark text-crimsonRed"></i>
+                    <span class="hidden sm:inline">Saved Cases</span>
+                    <span id="bookmark-count" class="bg-crimsonRed text-white text-xs px-1.5 py-0.2 rounded-full font-bold">0</span>
+                </button>
+                <button id="radar-status-btn" class="px-3 py-1.5 rounded-lg border border-emerald-500/40 bg-emerald-950/20 text-emerald-400 text-sm flex items-center gap-2">
+                    <span class="w-2 h-2 rounded-full bg-emerald-500 animate-ping"></span>
+                    <span id="radar-label">Radar Active</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Dashboard Container -->
+    <main class="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+        
+        <!-- Left Sidebar: Controls & Case Feeds (4 Cols) -->
+        <div class="lg:col-span-4 flex flex-col gap-6">
+            
+            <!-- Location & Simulation Panel -->
+            <section class="bg-cardBg border border-borderCol rounded-xl p-4 shadow-xl">
+                <h2 class="text-sm font-bold uppercase tracking-wider text-gray-400 mb-3 flex items-center gap-2">
+                    <i class="fa-solid fa-location-crosshairs text-crimsonRed"></i> Location & GPS Radar
+                </h2>
+                <div class="space-y-3">
+                    <div class="flex items-center justify-between text-xs bg-darkBg p-2.5 rounded-lg border border-borderCol">
+                        <div>
+                            <span class="text-gray-400 block">Current Status:</span>
+                            <span id="gps-status-text" class="text-emerald-400 font-semibold">Acquiring live GPS fix...</span>
+                        </div>
+                        <button id="recenter-btn" class="px-2.5 py-1 bg-borderCol hover:bg-crimsonRed text-white rounded transition text-xs">
+                            Center Map
+                        </button>
+                    </div>
+
+                    <!-- City Preset Quick Select -->
+                    <div>
+                        <label class="text-xs text-gray-400 mb-1 block">Test City Presets (Simulator):</label>
+                        <select id="city-preset" class="w-full bg-darkBg border border-borderCol rounded-lg px-3 py-2 text-sm text-gray-200 focus:outline-none focus:border-crimsonRed">
+                            <option value="las_vegas">Las Vegas, NV (The Strip / Desert)</option>
+                            <option value="los_angeles">Los Angeles, CA (Hollywood / DTLA)</option>
+                            <option value="chicago">Chicago, IL (North Side / Loop)</option>
+                            <option value="new_york">New York, NY (Manhattan / Queens)</option>
+                        </select>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-2 pt-1">
+                        <button id="btn-toggle-live" class="w-full py-2 bg-crimsonRed hover:bg-crimsonDark text-white font-semibold rounded-lg text-xs transition flex items-center justify-center gap-2">
+                            <i class="fa-solid fa-satellite-dish"></i> Toggle Live GPS
+                        </button>
+                        <button id="btn-simulate-ping" class="w-full py-2 bg-borderCol hover:bg-gray-700 text-white font-semibold rounded-lg text-xs transition flex items-center justify-center gap-2">
+                            <i class="fa-solid fa-bell-ring"></i> Simulate Ping
+                        </button>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Case Filter & List Panel -->
+            <section class="bg-cardBg border border-borderCol rounded-xl p-4 flex-1 flex flex-col shadow-xl min-h-[400px]">
+                <div class="flex items-center justify-between mb-3">
+                    <h2 class="text-sm font-bold uppercase tracking-wider text-gray-400 flex items-center gap-2">
+                        <i class="fa-solid fa-list-ul text-crimsonRed"></i> Nearby Cases (<span id="case-count">0</span>)
+                    </h2>
+                    <div class="flex gap-1">
+                        <button class="filter-btn px-2 py-1 text-xs rounded bg-crimsonRed text-white" data-filter="all">All</button>
+                        <button class="filter-btn px-2 py-1 text-xs rounded bg-darkBg border border-borderCol text-gray-400 hover:text-white" data-filter="solved">Solved</button>
+                        <button class="filter-btn px-2 py-1 text-xs rounded bg-darkBg border border-borderCol text-gray-400 hover:text-white" data-filter="unsolved">Unsolved</button>
+                    </div>
+                </div>
+
+                <!-- Case Cards Container -->
+                <div id="case-list" class="space-y-3 overflow-y-auto max-h-[500px] pr-1 flex-1">
+                    <!-- Dynamically populated cases -->
+                </div>
+            </section>
+
+        </div>
+
+        <!-- Right Main: Interactive Map & Radar View (8 Cols) -->
+        <div class="lg:col-span-8 flex flex-col gap-6">
+            
+            <section class="bg-cardBg border border-borderCol rounded-xl p-4 shadow-xl flex-1 flex flex-col relative min-h-[500px]">
+                <div class="flex items-center justify-between mb-3">
+                    <div class="flex items-center gap-2">
+                        <span class="w-3 h-3 rounded-full bg-crimsonRed animate-pulse"></span>
+                        <h2 class="text-sm font-bold uppercase tracking-wider text-white font-mono-crime">GIS Crime Radar Map</h2>
+                    </div>
+                    <div class="text-xs text-gray-400 flex items-center gap-3">
+                        <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-crimsonRed inline-block"></span> Crime Site</span>
+                        <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-blue-500 inline-block"></span> Your Location</span>
+                    </div>
+                </div>
+
+                <!-- Leaflet Map Container -->
+                <div id="map" class="w-full flex-1 rounded-lg border border-borderCol z-10 min-h-[450px]"></div>
+
+                <!-- Floating Distance Legend Overlay -->
+                <div class="absolute bottom-6 left-6 z-20 bg-darkBg/90 backdrop-blur border border-borderCol px-3 py-2 rounded-lg text-xs flex items-center gap-3 shadow-lg pointer-events-none">
+                    <i class="fa-solid fa-circle-nodes text-crimsonRed"></i>
+                    <div>
+                        <span class="text-gray-400">Proximity Radius:</span> <strong class="text-white">2.5 Miles</strong>
+                    </div>
+                </div>
+            </section>
+
+        </div>
+
+    </main>
+
+    <!-- PROXIMITY PING ALERT MODAL (Triggered when user enters crime radius) -->
+    <div id="ping-modal" class="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 hidden">
+        <div class="bg-cardBg border-2 border-crimsonRed rounded-2xl max-w-lg w-full p-6 shadow-2xl relative overflow-hidden animate-pulse">
+            <!-- Background pulse aura -->
+            <div class="absolute -right-10 -top-10 w-40 h-40 bg-crimsonRed/20 rounded-full blur-3xl pointer-events-none"></div>
+            
+            <div class="flex items-center gap-3 mb-4">
+                <div class="w-12 h-12 rounded-xl bg-crimsonRed text-white flex items-center justify-center text-2xl animate-bounce">
+                    <i class="fa-solid fa-triangle-exclamation"></i>
+                </div>
+                <div>
+                    <span class="text-xs uppercase font-mono-crime text-crimsonRed tracking-widest block">Proximity Alert Triggered</span>
+                    <h3 id="ping-title" class="text-xl font-bold text-white font-mono-crime">WARNING: Crime Site Nearby</h3>
+                </div>
+            </div>
+
+            <p id="ping-description" class="text-sm text-gray-300 mb-6 leading-relaxed">
+                You have entered within 0.5 miles of a documented true crime location. Review the case dossier below.
+            </p>
+
+            <div class="bg-darkBg p-3.5 rounded-xl border border-borderCol mb-6 flex items-center justify-between">
+                <div>
+                    <span class="text-xs text-gray-400 block">Detected Location</span>
+                    <span id="ping-location-name" class="text-sm font-semibold text-white">The Cecil Hotel, Los Angeles</span>
+                </div>
+                <div class="text-right">
+                    <span class="text-xs text-gray-400 block">Distance</span>
+                    <span id="ping-distance" class="text-sm font-bold text-crimsonRed">0.2 miles</span>
+                </div>
+            </div>
+
+            <div class="flex gap-3">
+                <button id="btn-open-dossier" class="flex-1 py-3 bg-crimsonRed hover:bg-crimsonDark text-white font-bold rounded-xl text-sm transition flex items-center justify-center gap-2 shadow-lg">
+                    <i class="fa-solid fa-folder-open"></i> Open Case Dossier
+                </button>
+                <button id="btn-dismiss-ping" class="px-5 py-3 bg-borderCol hover:bg-gray-700 text-white rounded-xl text-sm transition">
+                    Dismiss
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- FULL CASE DOSSIER MODAL (YouTube, Podcast, Articles) -->
+    <div id="dossier-modal" class="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-4 hidden">
+        <div class="bg-cardBg border border-borderCol rounded-2xl max-w-4xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+            
+            <!-- Modal Header -->
+            <div class="p-5 border-b border-borderCol flex items-center justify-between bg-darkBg">
+                <div class="flex items-center gap-3">
+                    <div id="dossier-icon" class="w-10 h-10 rounded-lg bg-crimsonRed/20 border border-crimsonRed/40 flex items-center justify-center text-crimsonRed text-lg">
+                        <i class="fa-solid fa-skull"></i>
+                    </div>
+                    <div>
+                        <div class="flex items-center gap-2">
+                            <span id="dossier-category" class="text-[10px] uppercase px-2 py-0.5 rounded font-bold bg-crimsonRed/20 text-crimsonRed border border-crimsonRed/30">Homicide</span>
+                            <span id="dossier-status" class="text-[10px] uppercase px-2 py-0.5 rounded font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">Solved</span>
+                        </div>
+                        <h2 id="dossier-title" class="text-lg font-bold text-white font-mono-crime mt-0.5">Case Title Here</h2>
+                    </div>
+                </div>
+                <div class="flex items-center gap-2">
+                    <button id="modal-bookmark-btn" class="w-10 h-10 rounded-lg border border-borderCol bg-cardBg hover:border-crimsonRed flex items-center justify-center text-gray-300 transition" title="Save Case">
+                        <i class="fa-solid fa-bookmark"></i>
+                    </button>
+                    <button id="close-dossier" class="w-10 h-10 rounded-lg border border-borderCol bg-cardBg hover:bg-crimsonRed hover:border-crimsonRed flex items-center justify-center text-gray-300 hover:text-white transition">
+                        <i class="fa-solid fa-xmark text-lg"></i>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Modal Body (Tabs & Content) -->
+            <div class="flex-1 overflow-y-auto p-6 space-y-6">
+                
+                <!-- Summary & Location Details -->
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div class="md:col-span-2 bg-darkBg p-4 rounded-xl border border-borderCol">
+                        <h3 class="text-xs uppercase font-bold text-gray-400 mb-2 flex items-center gap-2">
+                            <i class="fa-solid fa-file-lines text-crimsonRed"></i> Case Summary
+                        </h3>
+                        <p id="dossier-summary" class="text-sm text-gray-300 leading-relaxed">
+                            Loading summary...
+                        </p>
+                    </div>
+                    <div class="bg-darkBg p-4 rounded-xl border border-borderCol flex flex-col justify-between">
+                        <div>
+                            <h3 class="text-xs uppercase font-bold text-gray-400 mb-2 flex items-center gap-2">
+                                <i class="fa-solid fa-map-pin text-crimsonRed"></i> Location
+                            </h3>
+                            <p id="dossier-location" class="text-sm font-semibold text-white mb-2">Location name</p>
+                            <p id="dossier-date" class="text-xs text-gray-400">Date: 19XX</p>
+                        </div>
+                        <div class="mt-4 pt-3 border-t border-borderCol">
+                            <span class="text-xs text-gray-500 block">Coordinates:</span>
+                            <span id="dossier-coords" class="text-xs font-mono text-crimsonRed">34.0522° N, 118.2437° W</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Media Section: YouTube & Podcasts -->
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    
+                    <!-- YouTube Documentary Embed -->
+                    <div class="bg-darkBg p-4 rounded-xl border border-borderCol flex flex-col">
+                        <h3 class="text-xs uppercase font-bold text-gray-400 mb-3 flex items-center gap-2">
+                            <i class="fa-brands fa-youtube text-red-500"></i> Featured Documentary
+                        </h3>
+                        <div class="relative w-full aspect-video rounded-lg overflow-hidden border border-borderCol bg-black">
+                            <iframe id="dossier-youtube" class="w-full h-full" src="" title="True Crime Documentary" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+                        </div>
+                    </div>
+
+                    <!-- Audio Podcast Player Simulation -->
+                    <div class="bg-darkBg p-4 rounded-xl border border-borderCol flex flex-col justify-between">
+                        <div>
+                            <h3 class="text-xs uppercase font-bold text-gray-400 mb-3 flex items-center gap-2">
+                                <i class="fa-solid fa-podcast text-purple-400"></i> True Crime Podcast Episode
+                            </h3>
+                            <div class="bg-cardBg p-3.5 rounded-lg border border-borderCol mb-4">
+                                <div class="flex items-center gap-3">
+                                    <div class="w-12 h-12 rounded bg-purple-500/20 border border-purple-500/40 flex items-center justify-center text-purple-400 text-lg">
+                                        <i class="fa-solid fa-microphone-lines"></i>
+                                    </div>
+                                    <div class="flex-1 min-w-0">
+                                        <h4 id="podcast-title" class="text-sm font-bold text-white truncate">Podcast Title</h4>
+                                        <p id="podcast-show" class="text-xs text-gray-400 truncate">Show Name • Ep. 42</p>
+                                    </div>
+                                </div>
+                                <div class="mt-3">
+                                    <div class="w-full bg-borderCol h-1.5 rounded-full overflow-hidden cursor-pointer" id="audio-progress-bar">
+                                        <div id="audio-progress" class="bg-crimsonRed h-full w-0 transition-all"></div>
+                                    </div>
+                                    <div class="flex justify-between items-center text-[10px] text-gray-400 mt-1">
+                                        <span id="audio-current-time">0:00</span>
+                                        <span id="audio-duration">45:00</span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <div class="flex items-center justify-center gap-4">
+                            <button id="podcast-rewind" class="w-10 h-10 rounded-full bg-borderCol hover:bg-gray-700 text-white flex items-center justify-center text-sm transition">
+                                <i class="fa-solid fa-rotate-left"></i>
+                            </button>
+                            <button id="podcast-play-btn" class="w-12 h-12 rounded-full bg-crimsonRed hover:bg-crimsonDark text-white flex items-center justify-center text-lg transition shadow-lg">
+                                <i class="fa-solid fa-play ml-0.5"></i>
+                            </button>
+                            <button id="podcast-forward" class="w-10 h-10 rounded-full bg-borderCol hover:bg-gray-700 text-white flex items-center justify-center text-sm transition">
+                                <i class="fa-solid fa-rotate-right"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                </div>
+
+                <!-- Related Articles & Sources -->
+                <div class="bg-darkBg p-4 rounded-xl border border-borderCol">
+                    <h3 class="text-xs uppercase font-bold text-gray-400 mb-3 flex items-center gap-2">
+                        <i class="fa-solid fa-newspaper text-crimsonRed"></i> Investigating Articles & Primary Sources
+                    </h3>
+                    <div id="dossier-articles" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <!-- Articles populated dynamically -->
+                    </div>
+                </div>
+
+            </div>
+        </div>
+    </div>
+
+    <!-- SAVED CASES BOOKMARK DRAWER MODAL -->
+    <div id="bookmarks-modal" class="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 hidden">
+        <div class="bg-cardBg border border-borderCol rounded-2xl max-w-lg w-full max-h-[80vh] flex flex-col shadow-2xl overflow-hidden">
+            <div class="p-4 border-b border-borderCol flex items-center justify-between bg-darkBg">
+                <h3 class="font-bold text-white flex items-center gap-2 font-mono-crime">
+                    <i class="fa-solid fa-bookmark text-crimsonRed"></i> Saved Crime Dossiers
+                </h3>
+                <button id="close-bookmarks" class="w-8 h-8 rounded-lg bg-borderCol hover:bg-crimsonRed text-white flex items-center justify-center transition">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+            <div id="bookmarks-list" class="p-4 overflow-y-auto space-y-3 flex-1">
+                <!-- Bookmarks populated dynamically -->
+            </div>
+        </div>
+    </div>
+
+    <!-- JavaScript Application Logic -->
+    <script>
+        // --- TRUE CRIME DATABASE ---
+        const crimeDatabase = [
+            {
+                id: "case-1",
+                title: "The Cecil Hotel Mystery (Elisa Lam)",
+                category: "unsolved",
+                categoryLabel: "Unsolved / Suspicious",
+                date: "February 2013",
+                locationName: "The Cecil Hotel, Downtown Los Angeles, CA",
+                lat: 34.0446,
+                lng: -118.2500,
+                summary: "Canadian tourist Elisa Lam went missing during a stay at the historic Cecil Hotel in Los Angeles. Weeks later, after guests complained about discolored, foul-tasting water, her body was discovered inside a rooftop water cistern. Security footage of her erratic behavior in the hotel elevator before her disappearance sparked global viral investigations and supernatural theories.",
+                youtubeId: "9Wd08k5vX8Y", // Placeholder ID or valid YouTube embed
+                podcast: {
+                    title: "Dark History: The Cecil Hotel Enigma",
+                    show: "Morbid Curiosities",
+                    duration: "52:10"
+                },
+                articles: [
+                    { title: "LA Times: Mystery at the Cecil Hotel", url: "#" },
+                    { title: "Rolling Stone: The Tragic Final Days of Elisa Lam", url: "#" }
+                ]
+            },
+            {
+                id: "case-2",
+                title: "The Black Dahlia (Elizabeth Short)",
+                category: "unsolved",
+                categoryLabel: "Homicide (Unsolved)",
+                date: "January 1947",
+                locationName: "Leimert Park, Los Angeles, CA",
+                lat: 34.0020,
+                lng: -118.3300,
+                summary: "Elizabeth Short, dubbed the 'Black Dahlia' by newspapers, was found mutilated in a vacant lot in Leimert Park, Los Angeles. Her murder remains one of the most famous unsolved homicide cases in American history, generating endless theories, suspects, and cinematic adaptations.",
+                youtubeId: "dQw4w9WgXcQ", 
+                podcast: {
+                    title: "The Dahlia Files: Hollywood's Darkest Secret",
+                    show: "Classic Crime Chronicles",
+                    duration: "48:30"
+                },
+                articles: [
+                    { title: "FBI Vault: Elizabeth Short (Black Dahlia) Investigation", url: "#" },
+                    { title: "The Atlantic: Why We Can't Forget the Black Dahlia", url: "#" }
+                ]
+            },
+            {
+                id: "case-3",
+                title: "The Las Vegas Strip Heist & Shootout",
+                category: "solved",
+                categoryLabel: "Homicide (Solved)",
+                date: "September 1996",
+                locationName: "Las Vegas Blvd & Flamingo Rd, Las Vegas, NV",
+                lat: 36.1147,
+                lng: -115.1728,
+                summary: "A high-profile drive-by shooting occurred near the intersection of Las Vegas Boulevard and Flamingo Road involving rap icon Tupac Shakur. The multi-agency investigation spanned decades before an arrest was made in late 2023, shedding light on longstanding gang rivalries and underworld tensions on the Strip.",
+                youtubeId: "dQw4w9WgXcQ",
+                podcast: {
+                    title: "Nevada Nights: The Las Vegas Investigation",
+                    show: "True Crime Daily",
+                    duration: "1:04:15"
+                },
+                articles: [
+                    { title: "Las Vegas Review-Journal: Decades of Pursuit", url: "#" },
+                    { title: "Rolling Stone: The Investigation That Finally Led to an Arrest", url: "#" }
+                ]
+            },
+            {
+                id: "case-4",
+                title: "H.H. Holmes Murder Castle",
+                category: "solved",
+                categoryLabel: "Serial Killer (Solved)",
+                date: "1893 - 1894",
+                locationName: "Englewood, Chicago, IL",
+                lat: 41.7934,
+                lng: -87.6359,
+                summary: "H.H. Holmes, often considered America's first documented serial killer, constructed a sprawling mixed-use building in Chicago featuring labyrinthine corridors, trapdoors, gas chambers, and a basement kiln during the 1893 World's Fair.",
+                youtubeId: "dQw4w9WgXcQ",
+                podcast: {
+                    title: "The Devil in the White City Revisited",
+                    show: "Historical Serial Killers",
+                    duration: "41:20"
+                },
+                articles: [
+                    { title: "Smithsonian Magazine: The True Story of H.H. Holmes", url: "#" },
+                    { title: "Chicago Tribune Archives: The Murder Castle Revealed", url: "#" }
+                ]
+            },
+            {
+                id: "case-5",
+                title: "The Son of Sam Spree",
+                category: "solved",
+                categoryLabel: "Serial Shooter (Solved)",
+                date: "July 1976 - August 1977",
+                locationName: "Bensonhurst, Brooklyn, New York, NY",
+                lat: 40.6015,
+                lng: -73.9942,
+                summary: "David Berkowitz, known as the 'Son of Sam', terrorized New York City with a series of caliber .44 revolver attacks that left six dead and seven wounded, taunting police with bizarre letters before his capture in Brooklyn.",
+                youtubeId: "dQw4w9WgXcQ",
+                podcast: {
+                    title: "Summer of Sam: NYPD's Greatest Manhunt",
+                    show: "NYPD Cold Case Unit",
+                    duration: "58:00"
+                },
+                articles: [
+                    { title: "NY Times Archives: The Arrest of David Berkowitz", url: "#" },
+                    { title: "Crime Library: Son of Sam's Reign of Terror", url: "#" }
+                ]
+            }
+        ];
+
+        // City presets for simulator
+        const cityPresets = {
+            las_vegas: { lat: 36.1147, lng: -115.1728, zoom: 13, name: "Las Vegas, NV" },
+            los_angeles: { lat: 34.0522, lng: -118.2437, zoom: 13, name: "Los Angeles, CA" },
+            chicago: { lat: 41.8781, lng: -87.6298, zoom: 13, name: "Chicago, IL" },
+            new_york: { lat: 40.7128, lng: -74.0060, zoom: 13, name: "New York, NY" }
+        };
+
+        // --- APPLICATION STATE ---
+        let map;
+        let markers = {};
+        let userMarker = null;
+        let userCircle = null;
+        let currentLat = 36.1147;
+        let currentLng = -115.1728;
+        let isLiveGpsActive = false;
+        let watchId = null;
+        let currentFilter = 'all';
+        let activeDossierId = null;
+        let bookmarks = JSON.parse(localStorage.getItem('crimeping_bookmarks') || '[]');
+        let isPodcastPlaying = false;
+        let podcastTimer = null;
+        let currentAudioSeconds = 0;
+        let totalAudioSeconds = 2710; // ~45 mins
+
+        // --- INIT MAP ---
+        function initMap() {
+            map = L.map('map', {
+                zoomControl: false
+            }).setView([currentLat, currentLng], 13);
+
+            // Add custom dark tile layer (CartoDB Dark Matter)
+            L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+                attribution: '&copy; <a href="https://carto.com/">CARTO</a>',
+                subdomains: 'abcd',
+                maxZoom: 19
+            }).addTo(map);
+
+            // Add zoom control to top-right
+            L.control.zoom({ position: 'topright' }).addTo(map);
+
+            updateUserMarker(currentLat, currentLng);
+            renderCrimeMarkers();
+            renderCaseList();
+            updateBookmarkCount();
+        }
+
+        // --- RENDER CRIME MARKERS ---
+        function renderCrimeMarkers() {
+            // Clear existing markers
+            Object.values(markers).forEach(m => map.removeLayer(m));
+            markers = {};
+
+            const filtered = crimeDatabase.filter(c => currentFilter === 'all' || c.category === currentFilter);
+
+            filtered.forEach(crime => {
+                // Calculate distance from current position
+                const dist = calculateDistance(currentLat, currentLng, crime.lat, crime.lng);
+
+                const customIcon = L.divIcon({
+                    className: 'custom-crime-marker',
+                    html: `
+                        <div class="relative flex items-center justify-center w-8 h-8 bg-crimsonRed/30 border-2 border-crimsonRed rounded-full shadow-lg shadow-crimsonRed/50 cursor-pointer hover:scale-110 transition">
+                            <i class="fa-solid fa-skull text-crimsonRed text-xs"></i>
+                            <span class="absolute -top-2 -right-2 bg-black text-crimsonRed text-[9px] font-bold px-1 rounded border border-crimsonRed">${dist.toFixed(1)}m</span>
+                        </div>
+                    `,
+                    iconSize: [32, 32],
+                    iconAnchor: [16, 16]
+                });
+
+                const marker = L.marker([crime.lat, crime.lng], { icon: customIcon }).addTo(map);
+
+                marker.on('click', () => {
+                    openDossier(crime.id);
+                });
+
+                markers[crime.id] = marker;
+            });
+        }
+
+        // --- UPDATE USER LOCATION MARKER & RADAR ---
+        function updateUserMarker(lat, lng) {
+            currentLat = lat;
+            currentLng = lng;
+
+            if (userMarker) {
+                map.removeLayer(userMarker);
+            }
+            if (userCircle) {
+                map.removeLayer(userCircle);
+            }
+
+            const userIcon = L.divIcon({
+                className: 'custom-user-marker',
+                html: `
+                    <div class="relative flex items-center justify-center w-8 h-8 bg-blue-500/20 border-2 border-blue-400 rounded-full shadow-lg animate-pulse">
+                        <div class="w-3 h-3 bg-blue-500 rounded-full"></div>
+                    </div>
+                `,
+                iconSize: [32, 32],
+                iconAnchor: [16, 16]
+            });
+
+            userMarker = L.marker([lat, lng], { icon: userIcon }).addTo(map);
+
+            // Proximity radius circle (e.g. 2.5 miles = ~4000 meters)
+            userCircle = L.circle([lat, lng], {
+                color: '#e11d48',
+                fillColor: '#e11d48',
+                fillOpacity: 0.08,
+                radius: 4000,
+                weight: 1,
+                dashArray: '4, 4'
+            }).addTo(map);
+
+            checkProximity(lat, lng);
+            renderCaseList();
+        }
+
+        // --- DISTANCE CALCULATION (Haversine Formula in Miles) ---
+        function calculateDistance(lat1, lon1, lat2, lon2) {
+            const R = 3958.8; // Radius of the earth in miles
+            const dLat = deg2rad(lat2 - lat1);
+            const dLon = deg2rad(lon2 - lon1);
+            const a =
+                Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+                Math.cos(deg2rad(lat1)) * Math.cos(deg2rad(lat2)) *
+                Math.sin(dLon / 2) * Math.sin(dLon / 2);
+            const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+            return R * c; // Distance in miles
+        }
+
+        function deg2rad(deg) {
+            return deg * (Math.PI / 180);
+        }
+
+        // --- CHECK PROXIMITY PING ---
+        function checkProximity(lat, lng) {
+            crimeDatabase.forEach(crime => {
+                const dist = calculateDistance(lat, lng, crime.lat, crime.lng);
+                // If within 1.5 miles, trigger ping simulation if not already dismissed recently
+                if (dist <= 1.5) {
+                    triggerPingModal(crime, dist);
+                }
+            });
+        }
+
+        // --- TRIGGER PROXIMITY MODAL ---
+        let lastPingedCaseId = null;
+        function triggerPingModal(crime, dist) {
+            if (lastPingedCaseId === crime.id) return; // avoid spamming same ping
+            lastPingedCaseId = crime.id;
+
+            document.getElementById('ping-title').innerText = `CRIME SITE NEARBY: ${crime.title}`;
+            document.getElementById('ping-description').innerText = `You are within ${dist.toFixed(2)} miles of a documented historical crime scene.`;
+            document.getElementById('ping-location-name').innerText = crime.locationName;
+            document.getElementById('ping-distance').innerText = `${dist.toFixed(2)} miles`;
+            
+            // Set button action
+            const openBtn = document.getElementById('btn-open-dossier');
+            openBtn.onclick = () => {
+                document.getElementById('ping-modal').classList.add('hidden');
+                openDossier(crime.id);
+            };
+
+            document.getElementById('ping-modal').classList.remove('hidden');
+        }
+
+        // --- RENDER CASE LIST IN SIDEBAR ---
+        function renderCaseList() {
+            const container = document.getElementById('case-list');
+            container.innerHTML = '';
+
+            const filtered = crimeDatabase.filter(c => currentFilter === 'all' || c.category === currentFilter);
+            document.getElementById('case-count').innerText = filtered.length;
+
+            if (filtered.length === 0) {
+                container.innerHTML = `<div class="text-center py-8 text-gray-500 text-xs">No crime cases found for this filter.</div>`;
+                return;
+            }
+
+            // Sort by distance to user
+            const sorted = filtered.map(crime => {
+                const dist = calculateDistance(currentLat, currentLng, crime.lat, crime.lng);
+                return { ...crime, dist };
+            }).sort((a, b) => a.dist - b.dist);
+
+            sorted.forEach(crime => {
+                const isBookmarked = bookmarks.includes(crime.id);
+                const card = document.createElement('div');
+                card.className = `p-3.5 rounded-xl border border-borderCol bg-darkBg hover:border-crimsonRed/60 transition cursor-pointer group`;
+                card.innerHTML = `
+                    <div class="flex items-start justify-between gap-2 mb-1">
+                        <h4 class="text-xs font-bold text-white group-hover:text-crimsonRed transition font-mono-crime">${crime.title}</h4>
+                        <span class="text-[10px] px-1.5 py-0.5 rounded bg-crimsonRed/20 text-crimsonRed font-semibold whitespace-nowrap">${crime.dist.toFixed(1)} mi</span>
+                    </div>
+                    <p class="text-xs text-gray-400 line-clamp-2 mb-2">${crime.summary}</p>
+                    <div class="flex items-center justify-between text-[10px] text-gray-500 pt-2 border-t border-borderCol/50">
+                        <span class="flex items-center gap-1"><i class="fa-solid fa-location-dot text-crimsonRed"></i> ${crime.locationName.split(',')[0]}</span>
+                        <span class="text-crimsonRed font-semibold group-hover:underline">View Dossier &rarr;</span>
+                    </div>
+                `;
+                card.onclick = () => {
+                    openDossier(crime.id);
+                    if (markers[crime.id]) {
+                        map.setView([crime.lat, crime.lng], 15);
+                    }
+                };
+                container.appendChild(card);
+            });
+        }
+
+        // --- OPEN DOSSIER MODAL ---
+        function openDossier(crimeId) {
+            const crime = crimeDatabase.find(c => c.id === crimeId);
+            if (!crime) return;
+            activeDossierId = crimeId;
+
+            document.getElementById('dossier-title').innerText = crime.title;
+            document.getElementById('dossier-category').innerText = crime.categoryLabel;
+            document.getElementById('dossier-summary').innerText = crime.summary;
+            document.getElementById('dossier-location').innerText = crime.locationName;
+            document.getElementById('dossier-date').innerText = `Date / Era: ${crime.date}`;
+            document.getElementById('dossier-coords').innerText = `${crime.lat.toFixed(4)}° N, ${crime.lng.toFixed(4)}° W`;
+            
+            // YouTube embed
+            document.getElementById('dossier-youtube').src = `https://www.youtube.com/embed/${crime.youtubeId}`;
+
+            // Podcast details
+            document.getElementById('podcast-title').innerText = crime.podcast.title;
+            document.getElementById('podcast-show').innerText = crime.podcast.show;
+            
+            // Articles
+            const articlesContainer = document.getElementById('dossier-articles');
+            articlesContainer.innerHTML = '';
+            crime.articles.forEach(art => {
+                const artEl = document.createElement('a');
+                artEl.href = art.url;
+                artEl.className = 'p-3 rounded-lg border border-borderCol bg-cardBg hover:border-crimsonRed text-xs text-gray-300 hover:text-white flex items-center justify-between transition group';
+                artEl.innerHTML = `<span class="truncate">${art.title}</span> <i class="fa-solid fa-external-link text-crimsonRed opacity-0 group-hover:opacity-100 transition"></i>`;
+                articlesContainer.appendChild(artEl);
+            });
+
+            updateBookmarkModalButton();
+            document.getElementById('dossier-modal').classList.remove('hidden');
+        }
+
+        // --- BOOKMARK LOGIC ---
+        function toggleBookmark(crimeId) {
+            if (bookmarks.includes(crimeId)) {
+                bookmarks = bookmarks.filter(id => id !== crimeId);
+            } else {
+                bookmarks.push(crimeId);
+            }
+            localStorage.setItem('crimeping_bookmarks', JSON.stringify(bookmarks));
+            updateBookmarkCount();
+            updateBookmarkModalButton();
+        }
+
+        function updateBookmarkCount() {
+            document.getElementById('bookmark-count').innerText = bookmarks.length;
+        }
+
+        function updateBookmarkModalButton() {
+            const btn = document.getElementById('modal-bookmark-btn');
+            if (bookmarks.includes(activeDossierId)) {
+                btn.innerHTML = `<i class="fa-solid fa-bookmark text-crimsonRed"></i>`;
+                btn.classList.add('border-crimsonRed');
+            } else {
+                btn.innerHTML = `<i class="fa-regular fa-bookmark"></i>`;
+                btn.classList.remove('border-crimsonRed');
+            }
+        }
+
+        function renderBookmarksList() {
+            const container = document.getElementById('bookmarks-list');
+            container.innerHTML = '';
+
+            if (bookmarks.length === 0) {
+                container.innerHTML = `<div class="text-center py-8 text-gray-500 text-xs">No saved crime dossiers yet. Click the bookmark icon in any dossier to save.</div>`;
+                return;
+            }
+
+            bookmarks.forEach(id => {
+                const crime = crimeDatabase.find(c => c.id === id);
+                if (!crime) return;
+
+                const item = document.createElement('div');
+                item.className = 'p-3 rounded-xl border border-borderCol bg-darkBg flex items-center justify-between gap-3';
+                item.innerHTML = `
+                    <div>
+                        <h4 class="text-xs font-bold text-white font-mono-crime">${crime.title}</h4>
+                        <span class="text-[10px] text-gray-400">${crime.locationName}</span>
+                    </div>
+                    <button class="px-3 py-1.5 bg-crimsonRed hover:bg-crimsonDark text-white text-xs rounded transition">Open</button>
+                `;
+                item.querySelector('button').onclick = () => {
+                    document.getElementById('bookmarks-modal').classList.add('hidden');
+                    openDossier(crime.id);
+                };
+                container.appendChild(item);
+            });
+        }
+
+        // --- PODCAST SIMULATED PLAYER ---
+        function togglePodcastPlay() {
+            isPodcastPlaying = !isPodcastPlaying;
+            const playBtn = document.getElementById('podcast-play-btn');
+            if (isPodcastPlaying) {
+                playBtn.innerHTML = `<i class="fa-solid fa-pause"></i>`;
+                podcastTimer = setInterval(() => {
+                    currentAudioSeconds += 3;
+                    if (currentAudioSeconds >= totalAudioSeconds) currentAudioSeconds = 0;
+                    updateAudioProgress();
+                }, 1000);
+            } else {
+                playBtn.innerHTML = `<i class="fa-solid fa-play ml-0.5"></i>`;
+                clearInterval(podcastTimer);
+            }
+        }
+
+        function updateAudioProgress() {
+            const pct = (currentAudioSeconds / totalAudioSeconds) * 100;
+            document.getElementById('audio-progress').style.width = `${pct}%`;
+            
+            const mins = Math.floor(currentAudioSeconds / 60);
+            const secs = currentAudioSeconds % 60;
+            document.getElementById('audio-current-time').innerText = `${mins}:${secs < 10 ? '0' : ''}${secs}`;
+        }
+
+        // --- EVENT LISTENERS ---
+        window.addEventListener('DOMContentLoaded', () => {
+            initMap();
+
+            // City Preset change
+            document.getElementById('city-preset').onchange = (e) => {
+                const preset = cityPresets[e.target.value];
+                if (preset) {
+                    currentLat = preset.lat;
+                    currentLng = preset.lng;
+                    map.setView([currentLat, currentLng], preset.zoom);
+                    updateUserMarker(currentLat, currentLng);
+                    renderCrimeMarkers();
+                    document.getElementById('gps-status-text').innerText = `Simulated Location: ${preset.name}`;
+                    document.getElementById('gps-status-text').className = 'text-amber-400 font-semibold';
+                }
+            };
+
+            // Recenter button
+            document.getElementById('recenter-btn').onclick = () => {
+                map.setView([currentLat, currentLng], 14);
+            };
+
+            // Toggle Live GPS
+            document.getElementById('btn-toggle-live').onclick = () => {
+                if (!isLiveGpsActive) {
+                    if (navigator.geolocation) {
+                        document.getElementById('gps-status-text').innerText = 'Requesting GPS permission...';
+                        watchId = navigator.geolocation.watchPosition(
+                            pos => {
+                                isLiveGpsActive = true;
+                                currentLat = pos.coords.latitude;
+                                currentLng = pos.coords.longitude;
+                                map.setView([currentLat, currentLng], 14);
+                                updateUserMarker(currentLat, currentLng);
+                                renderCrimeMarkers();
+                                document.getElementById('gps-status-text').innerText = 'Live GPS Active & Tracking';
+                                document.getElementById('gps-status-text').className = 'text-emerald-400 font-semibold';
+                                document.getElementById('radar-status-btn').className = 'px-3 py-1.5 rounded-lg border border-emerald-500/40 bg-emerald-950/20 text-emerald-400 text-sm flex items-center gap-2';
+                                document.getElementById('radar-label').innerText = 'Radar Active (Live)';
+                            },
+                            err => {
+                                alert('Geolocation error: ' + err.message);
+                                document.getElementById('gps-status-text').innerText = 'GPS Failed. Using Simulation.';
+                            },
+                            { enableHighAccuracy: true }
+                        );
+                    } else {
+                        alert('Geolocation is not supported by your browser.');
+                    }
+                } else {
+                    if (watchId) navigator.geolocation.clearWatch(watchId);
+                    isLiveGpsActive = false;
+                    document.getElementById('gps-status-text').innerText = 'Live GPS Paused. Using Preset.';
+                    document.getElementById('gps-status-text').className = 'text-gray-400 font-semibold';
+                }
+            };
+
+            // Simulate Ping button (jumps user right next to Las Vegas case)
+            document.getElementById('btn-simulate-ping').onclick = () => {
+                const targetCase = crimeDatabase[2]; // Las Vegas case
+                currentLat = targetCase.lat + 0.002;
+                currentLng = targetCase.lng + 0.002;
+                map.setView([targetCase.lat, targetCase.lng], 15);
+                updateUserMarker(currentLat, currentLng);
+                renderCrimeMarkers();
+                triggerPingModal(targetCase, 0.25);
+            };
+
+            // Filter buttons
+            document.querySelectorAll('.filter-btn').forEach(btn => {
+                btn.onclick = (e) => {
+                    document.querySelectorAll('.filter-btn').forEach(b => {
+                        b.className = 'filter-btn px-2 py-1 text-xs rounded bg-darkBg border border-borderCol text-gray-400 hover:text-white';
+                    });
+                    e.target.className = 'filter-btn px-2 py-1 text-xs rounded bg-crimsonRed text-white';
+                    currentFilter = e.target.getAttribute('data-filter');
+                    renderCrimeMarkers();
+                    renderCaseList();
+                };
+            });
+
+            // Dismiss ping modal
+            document.getElementById('btn-dismiss-ping').onclick = () => {
+                document.getElementById('ping-modal').classList.add('hidden');
+            };
+
+            // Close dossier modal
+            document.getElementById('close-dossier').onclick = () => {
+                document.getElementById('dossier-modal').classList.add('hidden');
+                if (isPodcastPlaying) togglePodcastPlay();
+            };
+
+            // Bookmark modal toggle
+            document.getElementById('toggle-bookmarks').onclick = () => {
+                renderBookmarksList();
+                document.getElementById('bookmarks-modal').classList.remove('hidden');
+            };
+            document.getElementById('close-bookmarks').onclick = () => {
+                document.getElementById('bookmarks-modal').classList.add('hidden');
+            };
+
+            // Modal bookmark action
+            document.getElementById('modal-bookmark-btn').onclick = () => {
+                if (activeDossierId) toggleBookmark(activeDossierId);
+            };
+
+            // Podcast player controls
+            document.getElementById('podcast-play-btn').onclick = togglePodcastPlay;
+            document.getElementById('podcast-rewind').onclick = () => {
+                currentAudioSeconds = Math.max(0, currentAudioSeconds - 15);
+                updateAudioProgress();
+            };
+            document.getElementById('podcast-forward').onclick = () => {
+                currentAudioSeconds = Math.min(totalAudioSeconds, currentAudioSeconds + 15);
+                updateAudioProgress();
+            };
+        });
+    </script>
+</body>
+</html>
